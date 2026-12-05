@@ -44,7 +44,7 @@ const VALUES = [
   {
     icon: Users,
     title: 'Systems Partner',
-    description: 'We operate as an embedded extension of investment teams, not a software vendor. Long-term partnership over transactional delivery.',
+    description: 'We operate as an embedded extension of investment teams, not a software vendor. Independent and founder-owned, funded by our clients rather than outside investors, so our only obligation is to the firms we serve.',
   },
 ];
 

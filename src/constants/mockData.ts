@@ -214,7 +214,7 @@ export const FAQS: FAQ[] = [
   },
   {
     question: 'How much does it cost?',
-    answer: 'Pricing follows the proof: $2,500 for the pilot, $15,000 to implement the workflow if it passes, then $3,000 a month to run, monitor and maintain it.',
+    answer: 'Pricing follows the proof: $2,500 for the pilot, paid when it is signed; $15,000 to implement the workflow if it passes, half at signing and half on delivery; then $3,000 a month to run, monitor and maintain it.',
   },
   {
     question: 'Are your time savings real?',
@@ -226,7 +226,11 @@ export const FAQS: FAQ[] = [
   },
   {
     question: 'Who does the work?',
-    answer: 'Andrew Thomas, our founder, designs and builds every system himself, supported by a part-time contract engineer and our in-house AI agent team.',
+    answer: 'Andrew Thomas, our founder, designs and builds every system himself, supported by our in-house AI agent team, with a contract engineer joining as client work grows.',
+  },
+  {
+    question: 'Who owns Kivaro AI?',
+    answer: 'Andrew Thomas. Kivaro AI is independent and founder-owned, and it is funded by the firms it works for rather than by outside investors, so the only people we answer to are our clients.',
   },
   {
     question: 'Do you replace existing fund systems?',
