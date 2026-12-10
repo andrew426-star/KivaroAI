@@ -101,7 +101,9 @@ export default function Section01Brain() {
               </motion.p>
 
               {/* CTAs */}
-              <motion.div variants={item} className="mt-6 sm:mt-8 flex flex-wrap items-center gap-3 sm:gap-4">
+              {/* data-hero-mark-anchor: below lg, HeroScene sets the cube
+                  mark beside this row (see ViewportFraming). */}
+              <motion.div variants={item} data-hero-mark-anchor className="mt-6 sm:mt-8 flex flex-wrap items-center gap-3 sm:gap-4">
                 <a href="#deploy">
                   <MagneticButton
                     as="div"
