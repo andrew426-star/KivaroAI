@@ -35,7 +35,7 @@ export default function Section01Brain() {
   return (
     <CursorSpotlight size={800} intensity={0.08}>
       <section id="the-brain" className="relative min-h-[calc(100dvh-64px)] lg:min-h-screen flex items-center overflow-hidden scroll-mt-16">
-        {/* Live 3D Data-Terrain Background */}
+        {/* Live 3D background: the Kivaro cube mark (HeroScene) */}
         <motion.div
           className="absolute inset-0"
           initial={{ opacity: 0 }}
@@ -82,7 +82,7 @@ export default function Section01Brain() {
           <ScrollParallax className="max-w-2xl" distance={24}>
             <motion.div variants={container} initial="hidden" animate="show">
               <motion.div variants={item}>
-                <HeroEyebrow label={`Launching ${LAUNCH.label} · ${LAUNCH.pilotSeats} pilot seats open`} className="mb-6" />
+                <HeroEyebrow label={`Launching ${LAUNCH.date} · ${LAUNCH.pilotSeats} pilot seats open`} className="mb-6" />
               </motion.div>
 
               <SplitTextReveal
@@ -97,7 +97,7 @@ export default function Section01Brain() {
                 variants={item}
                 className="mt-4 sm:mt-6 text-base sm:text-lg text-muted-foreground leading-relaxed max-w-xl text-pretty"
               >
-                Kivaro AI converts artificial intelligence into disciplined operational advantage for hedge funds, private equity and venture capital firms, and quant funds — from due diligence automation to investment data pipelines, investor reporting, and internal knowledge systems.
+                Secure AI workflows for every desk in an investment firm: hedge fund partners and PMs, research and analytics, operations and compliance, investor relations, quant and hybrid discretionary funds, venture capital and private equity. We take the first pass on the reading, retyping and reconciling, cited to the source and running inside systems you control.
               </motion.p>
 
               {/* CTAs */}
