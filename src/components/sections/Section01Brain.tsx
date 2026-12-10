@@ -11,6 +11,7 @@ import ScrollParallax from '@/components/features/ScrollParallax';
 import HeroEyebrow from '@/components/features/HeroEyebrow';
 import ScrollCue from '@/components/features/ScrollCue';
 import { LAUNCH } from '@/constants/config';
+import { EASE_OUT, STAGGER } from '@/lib/motion';
 
 const HeroScene = lazy(() => import('@/components/features/HeroScene'));
 
@@ -22,24 +23,24 @@ const HERO_FEATURES = [
 
 const container = {
   hidden: {},
-  show: { transition: { staggerChildren: 0.08, delayChildren: 0.3 } },
+  show: { transition: { staggerChildren: STAGGER, delayChildren: 0.3 } },
 };
 
 const item = {
   hidden: { opacity: 0, y: 16 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.5, ease: 'easeOut' } },
+  show: { opacity: 1, y: 0, transition: { duration: 0.6, ease: EASE_OUT } },
 };
 
 export default function Section01Brain() {
   return (
     <CursorSpotlight size={800} intensity={0.08}>
       <section id="the-brain" className="relative min-h-[calc(100dvh-64px)] lg:min-h-screen flex items-center overflow-hidden scroll-mt-16">
-        {/* Live 3D Data-Terrain Background */}
+        {/* Live 3D background: the Kivaro cube mark (HeroScene) */}
         <motion.div
           className="absolute inset-0"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ duration: 0.6, ease: 'easeOut' }}
+          transition={{ duration: 0.6, ease: EASE_OUT }}
         >
           <Suspense fallback={null}>
             <HeroScene />
@@ -100,7 +101,9 @@ export default function Section01Brain() {
               </motion.p>
 
               {/* CTAs */}
-              <motion.div variants={item} className="mt-6 sm:mt-8 flex flex-wrap items-center gap-3 sm:gap-4">
+              {/* data-hero-mark-anchor: below lg, HeroScene sets the cube
+                  mark beside this row (see ViewportFraming). */}
+              <motion.div variants={item} data-hero-mark-anchor className="mt-6 sm:mt-8 flex flex-wrap items-center gap-3 sm:gap-4">
                 <a href="#deploy">
                   <MagneticButton
                     as="div"

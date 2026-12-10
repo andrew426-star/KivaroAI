@@ -5,6 +5,7 @@ import SectionLabel from '@/components/features/SectionLabel';
 import StatCounter from '@/components/features/StatCounter';
 import GlowCard from '@/components/features/GlowCard';
 import Sparkline from '@/components/features/data-graphs/Sparkline';
+import { STAGGER_MS } from '@/lib/motion';
 
 // The three flagship workflows from the in-house library, one per segment,
 // as presented in the Top Dog final round. The stats under them are the
@@ -39,7 +40,7 @@ export default function Section03Workflow() {
             const Icon = ICONS[i] ?? Briefcase;
             const stat = STATS[i];
             return (
-              <SectionReveal key={wf.title} delay={i * 100} direction={i === 0 ? 'left' : i === 2 ? 'right' : 'up'}>
+              <SectionReveal key={wf.title} delay={i === 1 ? 0 : STAGGER_MS} direction={i === 0 ? 'left' : i === 2 ? 'right' : 'up'}>
                 <GlowCard className="h-full">
                   <div className="p-6 lg:p-8 flex flex-col h-full">
                     <div className="flex items-center gap-3 mb-4">

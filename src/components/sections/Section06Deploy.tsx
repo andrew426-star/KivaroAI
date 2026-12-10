@@ -7,6 +7,7 @@ import SectionLabel from '@/components/features/SectionLabel';
 import MarketBars from '@/components/features/MarketBars';
 import FAQSection from '@/components/features/FAQSection';
 import ContactForm from '@/components/features/ContactForm';
+import { STAGGER_MS } from '@/lib/motion';
 
 const CONTACT_DETAILS = [
   { icon: Mail, label: 'Email', value: SITE_CONFIG.email, href: `mailto:${SITE_CONFIG.email}` },
@@ -37,7 +38,7 @@ export default function Section06Deploy() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-10">
           {PILOT_WEEKS.map((w, i) => (
-            <SectionReveal key={w.week} delay={i * 90} direction="scale">
+            <SectionReveal key={w.week} delay={i * STAGGER_MS} direction="scale">
               <GlowCard className="h-full">
                 <div className="p-6">
                   <span className="inline-flex items-center rounded-lg bg-primary/10 border border-primary/15 px-2.5 py-1 font-display text-xs font-bold text-primary tabular-nums mb-3">
@@ -58,7 +59,7 @@ export default function Section06Deploy() {
         </SectionReveal>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-20">
           {PRICING.map((tier, i) => (
-            <SectionReveal key={tier.id} delay={i * 90} direction="up">
+            <SectionReveal key={tier.id} delay={i * STAGGER_MS} direction="up">
               <GlowCard className="h-full">
                 <div className="p-6 text-center">
                   <p className="text-xs font-display uppercase tracking-widest text-muted-foreground/70">{tier.label}</p>
@@ -81,7 +82,7 @@ export default function Section06Deploy() {
               Common questions about our engagements, security, and methodology.
             </p>
           </SectionReveal>
-          <SectionReveal className="lg:col-span-8" direction="right" delay={100}>
+          <SectionReveal className="lg:col-span-8" direction="right">
             <FAQSection />
           </SectionReveal>
         </div>
@@ -117,7 +118,7 @@ export default function Section06Deploy() {
           </SectionReveal>
 
           <div className="lg:col-span-5 xl:col-span-4 space-y-6">
-            <SectionReveal delay={100} direction="right">
+            <SectionReveal delay={STAGGER_MS} direction="right">
               <GlowCard>
                 <div className="p-6">
                   <h3 className="font-display text-base font-bold text-foreground mb-5">
@@ -148,7 +149,7 @@ export default function Section06Deploy() {
               </GlowCard>
             </SectionReveal>
 
-            <SectionReveal delay={200} direction="right">
+            <SectionReveal delay={STAGGER_MS * 2} direction="right">
               <GlowCard>
                 <div className="p-6">
                   <h3 className="font-display text-base font-bold text-foreground mb-3">Service Regions</h3>

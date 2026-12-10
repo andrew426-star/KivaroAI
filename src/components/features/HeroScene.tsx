@@ -2,362 +2,205 @@ import { useMemo, useRef, useEffect, Suspense } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import * as THREE from 'three';
+import LogoMark, { HeroLighting, CAMERA_LOOK_TARGET, CAMERA_BASE_POSITION, HERO_CENTER } from './LogoMark';
+import { ScanlineDissolveEffect } from '@/lib/three/ScanlineDissolveEffect';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 
-// Hero scene: "reading the deal." A wide terrain of data points (the
-// documents, numbers and filings a deal team reads by hand) undulates
-// slowly; a scan beam sweeps across it, lighting each point it passes and
-// leaving a fading trail, and citation markers rise and pulse as the beam
-// reaches them — every figure traced back to its source.
-//
-// Everything that moves per point runs in the vertex shader off a single
-// time uniform, so the CPU only touches ~16 markers a frame. That is what
-// lets the point count go up ~100x over the previous ring/candlestick
-// scene (which animated its dust on the CPU and dropped to ~4fps) while
-// dropping the depth-of-field pass that made it read soft.
+// The hero is a single continuously-moving subject — the Kivaro cube mark
+// (LogoMark) — redrawn by ScanlineDissolveEffect as scanlines that peel
+// off into a stream of dashes. There is no assemble/hold/disperse cycle:
+// the mark drifts, the dashes flow, the line gaps travel across its
+// surface, and scrolling pushes all of it faster, so the scene is never
+// at rest and never cuts.
+const REVEAL_DELAY = 0.25;
+const REVEAL_DURATION = 1.8;
+// Scanline spacing in CSS pixels.
+const SCANLINE_PERIOD = 3.5;
+const CAMERA_FOV = 55;
+// The canvas covers the whole hero section, which below lg (and on short
+// desktop windows) is taller than it is wide. A perspective camera keeps
+// its vertical field of view, so a tall canvas sees only a thin vertical
+// slice of the scene and the mark — framed right of centre for the
+// desktop text column — ends up cut off at the right edge. Below this
+// aspect ratio ViewportFraming keeps the desktop's horizontal framing and
+// extends the frame downward instead.
+const MIN_FRAME_ASPECT = 1.1;
+// Matches Tailwind's lg: the hero is a single stacked column below it.
+const LG_WIDTH = 1024;
 
-const GRID_X = 240;
-const GRID_Z = 100;
-const SPAN_X = 22;
-const SPAN_Z = 11;
-const Z_OFFSET = -3.2;
-// The beam sweeps only the part of the terrain not under the hero copy.
-const SCAN_PERIOD = 7; // seconds per sweep
-const SCAN_FROM = -2.5;
-const SCAN_TO = 12.5;
-const DUST_COUNT = 420;
-// Reduced motion renders one still frame, with the beam parked mid-sweep.
-const STILL_TIME = 4.1;
-
-// Shared by the GLSL and the CPU marker placement: keep the two in step.
-const HEIGHT_GLSL = /* glsl */ `
-  float terrainHeight(vec2 p, float t) {
-    float rise = 0.55 + 0.45 * smoothstep(-6.0, 7.0, p.x);
-    float h = 0.62 * sin(p.x * 0.52 + t * 0.32) * cos(p.y * 0.68 - t * 0.22);
-    h += 0.34 * sin(p.x * 1.25 - p.y * 0.9 + t * 0.45);
-    h += 0.12 * sin(p.x * 2.6 + p.y * 2.2 - t * 0.7);
-    return h * rise;
-  }
-  float scanX(float t) {
-    return ${SCAN_FROM.toFixed(1)} + mod(t, ${SCAN_PERIOD.toFixed(1)}) / ${SCAN_PERIOD.toFixed(1)} * ${(SCAN_TO - SCAN_FROM).toFixed(1)};
-  }
-`;
-
-function terrainHeight(x: number, z: number, t: number) {
-  const rise = 0.55 + 0.45 * THREE.MathUtils.smoothstep(x, -6, 7);
-  let h = 0.62 * Math.sin(x * 0.52 + t * 0.32) * Math.cos(z * 0.68 - t * 0.22);
-  h += 0.34 * Math.sin(x * 1.25 - z * 0.9 + t * 0.45);
-  h += 0.12 * Math.sin(x * 2.6 + z * 2.2 - t * 0.7);
-  return h * rise;
+function easeOutCubic(t: number) {
+  return 1 - Math.pow(1 - t, 3);
 }
 
-function scanX(t: number) {
-  return SCAN_FROM + ((t % SCAN_PERIOD) / SCAN_PERIOD) * (SCAN_TO - SCAN_FROM);
-}
-
-const POINT_FRAGMENT = /* glsl */ `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec2 c = gl_PointCoord - 0.5;
-    float d = length(c);
-    if (d > 0.5) discard;
-    float core = smoothstep(0.5, 0.0, d);
-    gl_FragColor = vec4(vColor, vAlpha * core * core);
-  }
-`;
-
-const TERRAIN_VERTEX = /* glsl */ `
-  uniform float uTime;
-  uniform float uPixelRatio;
-  attribute float aSeed;
-  varying vec3 vColor;
-  varying float vAlpha;
-  ${HEIGHT_GLSL}
-  void main() {
-    vec3 p = position;
-    p.y = terrainHeight(p.xz, uTime);
-
-    float sx = scanX(uTime);
-    float dx = p.x - sx;
-    float beam = exp(-dx * dx / 0.22);
-    float trail = dx < 0.0 ? exp(dx / 2.8) : 0.0;
-    p.y += beam * 0.18;
-
-    float peak = smoothstep(-0.45, 0.85, p.y);
-    vec3 deep = vec3(0.05, 0.26, 0.19);
-    vec3 crest = vec3(0.14, 0.78, 0.52);
-    vec3 lit = vec3(0.72, 1.0, 0.88);
-    vec3 col = mix(deep, crest, peak);
-    col = mix(col, crest * 1.25, trail * 0.55);
-    col = mix(col, lit, beam);
-    // A few points per sweep catch and hold the light: the "facts" found.
-    float spark = step(0.975, aSeed) * trail;
-    col = mix(col, lit, spark);
-
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float depthFade = smoothstep(17.0, 4.0, -mv.z);
-    float edgeFade = smoothstep(${(SPAN_X / 2).toFixed(1)}, ${(SPAN_X / 2 - 3).toFixed(1)}, abs(position.x - 1.0));
-    vColor = col;
-    vAlpha = (0.6 + 0.6 * peak + 0.9 * beam + 0.45 * trail + spark) * depthFade * edgeFade;
-    gl_PointSize = (3.2 + 3.5 * beam + 3.0 * spark) * uPixelRatio * (6.0 / -mv.z);
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
-const DUST_VERTEX = /* glsl */ `
-  uniform float uTime;
-  uniform float uPixelRatio;
-  attribute float aSpeed;
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec3 p = position;
-    p.y = mod(position.y + uTime * aSpeed, 4.5) - 0.6;
-    p.x += sin(uTime * 0.2 + position.z) * 0.15;
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float life = smoothstep(-0.6, 0.4, p.y) * smoothstep(3.9, 2.6, p.y);
-    vColor = vec3(0.35, 0.9, 0.68);
-    vAlpha = 0.45 * life * smoothstep(20.0, 5.0, -mv.z);
-    gl_PointSize = 1.8 * uPixelRatio * (6.0 / -mv.z);
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
-function useTimeUniforms() {
-  const { gl } = useThree();
-  return useMemo(
-    () => ({ uTime: { value: 0 }, uPixelRatio: { value: gl.getPixelRatio() } }),
-    [gl],
-  );
-}
-
-function sceneTime(elapsed: number, reducedMotion: boolean) {
-  return reducedMotion ? STILL_TIME : elapsed;
-}
-
-function Terrain({ reducedMotion }: { reducedMotion: boolean }) {
-  const uniforms = useTimeUniforms();
-  const [positions, seeds] = useMemo(() => {
-    const pos = new Float32Array(GRID_X * GRID_Z * 3);
-    const seed = new Float32Array(GRID_X * GRID_Z);
-    let i = 0;
-    for (let ix = 0; ix < GRID_X; ix++) {
-      for (let iz = 0; iz < GRID_Z; iz++) {
-        // Slight jitter so the grid reads as data, not graph paper.
-        pos[i * 3] = (ix / (GRID_X - 1) - 0.5) * SPAN_X + 1 + (Math.random() - 0.5) * 0.04;
-        pos[i * 3 + 1] = 0;
-        pos[i * 3 + 2] = (iz / (GRID_Z - 1) - 0.5) * SPAN_Z + Z_OFFSET + (Math.random() - 0.5) * 0.04;
-        seed[i] = Math.random();
-        i++;
-      }
-    }
-    return [pos, seed];
-  }, []);
-
-  useFrame((state) => {
-    uniforms.uTime.value = sceneTime(state.clock.elapsedTime, reducedMotion);
-  });
-
-  return (
-    <points frustumCulled={false}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-        <bufferAttribute attach="attributes-aSeed" args={[seeds, 1]} />
-      </bufferGeometry>
-      <shaderMaterial
-        vertexShader={TERRAIN_VERTEX}
-        fragmentShader={POINT_FRAGMENT}
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
-    </points>
-  );
-}
-
-function Dust({ reducedMotion }: { reducedMotion: boolean }) {
-  const uniforms = useTimeUniforms();
-  const [positions, speeds] = useMemo(() => {
-    const pos = new Float32Array(DUST_COUNT * 3);
-    const spd = new Float32Array(DUST_COUNT);
-    for (let i = 0; i < DUST_COUNT; i++) {
-      pos[i * 3] = (Math.random() - 0.3) * 18;
-      pos[i * 3 + 1] = Math.random() * 4.5;
-      pos[i * 3 + 2] = (Math.random() - 0.5) * 10 + Z_OFFSET;
-      spd[i] = 0.06 + Math.random() * 0.16;
-    }
-    return [pos, spd];
-  }, []);
-
-  useFrame((state) => {
-    uniforms.uTime.value = sceneTime(state.clock.elapsedTime, reducedMotion);
-  });
-
-  return (
-    <points frustumCulled={false}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-        <bufferAttribute attach="attributes-aSpeed" args={[speeds, 1]} />
-      </bufferGeometry>
-      <shaderMaterial
-        vertexShader={DUST_VERTEX}
-        fragmentShader={POINT_FRAGMENT}
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
-    </points>
-  );
-}
-
-// Citation markers: placed in the right two-thirds of the terrain (the
-// hero copy covers the left), each rising a thin beam and pulsing when
-// the scan reaches it, then fading back before the next sweep.
-const MARKERS = [
-  [0.4, -1.2], [1.8, 0.6], [2.6, -3.4], [3.5, -0.8], [4.4, -5.0], [5.1, 1.0],
-  [5.9, -2.4], [6.8, -4.1], [7.3, -0.2], [8.2, -2.9], [9.0, -5.4], [9.6, 0.4],
-  [2.9, -6.0], [6.2, -6.6], [4.0, 1.6], [7.9, 1.4],
-] as const;
-
-function CitationMarkers({ reducedMotion }: { reducedMotion: boolean }) {
-  const pointsRef = useRef<THREE.Points>(null);
-  const linesRef = useRef<THREE.LineSegments>(null);
-  const n = MARKERS.length;
-  const uniforms = useTimeUniforms();
-
-  const { headPos, headColor, linePos, lineColor } = useMemo(
-    () => ({
-      headPos: new Float32Array(n * 3),
-      headColor: new Float32Array(n * 3),
-      linePos: new Float32Array(n * 6),
-      lineColor: new Float32Array(n * 6),
-    }),
-    [n],
-  );
-
-  const headVertex = useMemo(
-    () => /* glsl */ `
-      uniform float uPixelRatio;
-      attribute vec3 color;
-      varying vec3 vColor;
-      varying float vAlpha;
-      void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        float strength = max(max(color.r, color.g), color.b);
-        vColor = color;
-        vAlpha = strength;
-        gl_PointSize = (6.0 + 16.0 * strength) * uPixelRatio * (6.0 / -mv.z);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    [],
-  );
-
-  useFrame((state) => {
-    const t = sceneTime(state.clock.elapsedTime, reducedMotion);
-    const sx = scanX(t);
-    for (let i = 0; i < n; i++) {
-      const [x, z] = MARKERS[i];
-      const ground = terrainHeight(x, z, t);
-      const since = sx - x; // world units since the beam passed this marker
-      const lit = since > 0 ? Math.exp(-since / 6) : 0;
-      const pulse = since > 0 && since < 0.9 ? 1 - since / 0.9 : 0;
-      const rise = 0.25 + 0.75 * THREE.MathUtils.smoothstep(since, 0, 0.8);
-      const height = since > 0 ? 0.45 + 0.4 * ((i * 37) % 10) / 10 : 0;
-      const top = ground + height * rise;
-      const strength = Math.min(1, lit + pulse * 0.6);
-
-      headPos.set([x, top, z], i * 3);
-      headColor.set([0.6 * strength, 1.0 * strength, 0.82 * strength], i * 3);
-      linePos.set([x, ground, z, x, top, z], i * 6);
-      const base = 0.3 * strength;
-      lineColor.set([base * 0.6, base, base * 0.8, 0.55 * strength, 0.9 * strength, 0.7 * strength], i * 6);
-    }
-    const pg = pointsRef.current?.geometry;
-    const lg = linesRef.current?.geometry;
-    if (pg) {
-      pg.attributes.position.needsUpdate = true;
-      pg.attributes.color.needsUpdate = true;
-    }
-    if (lg) {
-      lg.attributes.position.needsUpdate = true;
-      lg.attributes.color.needsUpdate = true;
-    }
-  });
-
-  return (
-    <>
-      <lineSegments ref={linesRef} frustumCulled={false}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[linePos, 3]} />
-          <bufferAttribute attach="attributes-color" args={[lineColor, 3]} />
-        </bufferGeometry>
-        <lineBasicMaterial vertexColors transparent depthWrite={false} blending={THREE.AdditiveBlending} />
-      </lineSegments>
-      <points ref={pointsRef} frustumCulled={false}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[headPos, 3]} />
-          <bufferAttribute attach="attributes-color" args={[headColor, 3]} />
-        </bufferGeometry>
-        <shaderMaterial
-          vertexShader={headVertex}
-          fragmentShader={POINT_FRAGMENT}
-          uniforms={uniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-        />
-      </points>
-    </>
-  );
-}
-
-// Slow idle drift plus pointer parallax and a small scroll-linked dip.
-// Scroll is read in the frame loop (no listener/state) and clamped so it
-// never fights the page's own scroll.
-const LOOK_AT = new THREE.Vector3(3.2, -0.4, -2.6);
-
-function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
-  const { camera } = useThree();
-  const pointer = useRef({ x: 0, y: 0 });
+function ScanlinePass({ reducedMotion }: { reducedMotion: boolean }) {
+  const { viewport } = useThree();
+  const effect = useMemo(() => new ScanlineDissolveEffect({ period: SCANLINE_PERIOD }), []);
+  const flow = useRef(0);
+  const lastScroll = useRef(0);
+  const scrollBoost = useRef(0);
 
   useEffect(() => {
-    if (reducedMotion) return;
+    effect.set('uPixelRatio', viewport.dpr);
+  }, [effect, viewport.dpr]);
+
+  useEffect(() => () => effect.dispose(), [effect]);
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.1);
+    const t = state.clock.elapsedTime;
+    if (reducedMotion) {
+      effect.set('uReveal', 1);
+      effect.set('uStream', 0.6);
+      return;
+    }
+    // The stream's clock runs faster while the page is scrolling and eases
+    // back after — scrolling visibly stirs the hero instead of the graphic
+    // ignoring it.
+    const y = window.scrollY;
+    const velocity = Math.abs(y - lastScroll.current) / Math.max(dt, 1e-3);
+    lastScroll.current = y;
+    scrollBoost.current = THREE.MathUtils.damp(scrollBoost.current, Math.min(velocity / 600, 2.5), 3, dt);
+    flow.current += dt * (1 + scrollBoost.current);
+
+    effect.set('uFlow', flow.current);
+    effect.set('uReveal', easeOutCubic(THREE.MathUtils.clamp((t - REVEAL_DELAY) / REVEAL_DURATION, 0, 1)));
+    effect.set('uStream', 0.85 + 0.15 * Math.sin(t * 0.4) + Math.min(scrollBoost.current, 1) * 0.3);
+  });
+
+  return <primitive object={effect} dispose={null} />;
+}
+
+// Idle drift + pointer-parallax + a gentle scroll-linked drift, so the
+// camera reads as alive even before the user moves the mouse. Scroll is
+// read directly off window.scrollY inside the frame loop and clamped to a
+// small range so it never fights the page's own scroll feel. Damped by
+// real elapsed time rather than a fixed per-frame fraction, so the glide
+// feels the same on 60Hz and 120Hz screens.
+function CameraRig() {
+  const { camera } = useThree();
+  const pointerTarget = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
     const handleMove = (e: PointerEvent) => {
-      pointer.current.x = (e.clientX / window.innerWidth - 0.5) * 2;
-      pointer.current.y = (e.clientY / window.innerHeight - 0.5) * 2;
+      pointerTarget.current.x = (e.clientX / window.innerWidth - 0.5) * 2;
+      pointerTarget.current.y = (e.clientY / window.innerHeight - 0.5) * 2;
     };
     window.addEventListener('pointermove', handleMove);
     return () => window.removeEventListener('pointermove', handleMove);
-  }, [reducedMotion]);
+  }, []);
 
-  useFrame((state) => {
-    if (reducedMotion) {
-      camera.lookAt(LOOK_AT);
+  useFrame((state, delta) => {
+    const scrollDrift = THREE.MathUtils.clamp(window.scrollY / 900, 0, 1);
+    const idle = Math.sin(state.clock.elapsedTime * 0.06) * 0.15;
+    const dt = Math.min(delta, 0.1);
+    camera.position.x = THREE.MathUtils.damp(camera.position.x, CAMERA_BASE_POSITION[0] + pointerTarget.current.x * 0.5 + idle - scrollDrift * 0.35, 1.3, dt);
+    camera.position.y = THREE.MathUtils.damp(camera.position.y, CAMERA_BASE_POSITION[1] - pointerTarget.current.y * 0.25 - scrollDrift * 0.3, 1.3, dt);
+    camera.lookAt(CAMERA_LOOK_TARGET[0], CAMERA_LOOK_TARGET[1], CAMERA_LOOK_TARGET[2]);
+  });
+
+  return null;
+}
+
+// Where the mark's centre sits in the desktop framing, in NDC.
+const MARK_NDC = (() => {
+  const probe = new THREE.PerspectiveCamera(CAMERA_FOV, MIN_FRAME_ASPECT, 0.1, 24);
+  probe.position.set(...CAMERA_BASE_POSITION);
+  probe.lookAt(...CAMERA_LOOK_TARGET);
+  probe.updateMatrixWorld();
+  return new THREE.Vector3(...HERO_CENTER).project(probe);
+})();
+// The mark's width (sway included) as a share of the frame's width, read
+// off a desktop render; used to size it in pixels below lg.
+const MARK_WIDTH_SHARE = 0.34;
+// Below lg: the mark's width in CSS px, at most this or a third of the
+// screen, whichever is smaller.
+const STACKED_MARK_MAX_PX = 150;
+
+// Keeps the whole mark in frame on tall canvases (see MIN_FRAME_ASPECT):
+// the camera renders a MIN_FRAME_ASPECT frame and a view offset places
+// the canvas window on it. At lg and up the frame is centred on the first
+// screen, so the mark keeps its desktop place and the frame just extends
+// down the section. Below lg, where the copy is one stacked column, the frame is
+// scaled and shifted so the mark sits at a fixed size at the right edge,
+// level with the first call-to-action button (data-hero-mark-anchor) — the open
+// space beside the buttons — rather than behind the headline or cut off.
+function ViewportFraming({ reducedMotion }: { reducedMotion: boolean }) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const size = useThree((s) => s.size);
+  const gl = useThree((s) => s.gl);
+  const anchorY = useRef<number | null>(null);
+
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const anchor = canvas.closest('section')?.querySelector<HTMLElement>('[data-hero-mark-anchor]');
+    if (!anchor) return;
+    // The first button: on phones the row wraps to two lines, and lining
+    // up with the first keeps the mark clear of the floating chat button
+    // in the bottom-right corner.
+    const target = anchor.firstElementChild ?? anchor;
+    const measure = () => {
+      const a = target.getBoundingClientRect();
+      const c = canvas.getBoundingClientRect();
+      anchorY.current = a.top + a.height / 2 - c.top;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(anchor);
+    observer.observe(canvas);
+    // Again once the hero copy's entrance animation has settled.
+    const settle = window.setTimeout(measure, 1500);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(settle);
+    };
+  }, [gl]);
+
+  // Runs every frame because R3F resets the camera's aspect on resize.
+  useFrame(() => {
+    // CameraRig aims the camera when motion is on; without it, aim here.
+    if (reducedMotion) camera.lookAt(...CAMERA_LOOK_TARGET);
+    const { width, height } = size;
+    const stacked = width < LG_WIDTH && anchorY.current !== null;
+    if (!stacked && width / height >= MIN_FRAME_ASPECT) {
+      if (camera.view?.enabled) camera.clearViewOffset();
       return;
     }
-    const scroll = THREE.MathUtils.clamp(window.scrollY / 900, 0, 1);
-    const idle = Math.sin(state.clock.elapsedTime * 0.07) * 0.35;
-    camera.position.x += (0.6 + pointer.current.x * 0.6 + idle - camera.position.x) * 0.025;
-    camera.position.y += (3.1 - pointer.current.y * 0.3 + scroll * 0.6 - camera.position.y) * 0.025;
-    camera.lookAt(LOOK_AT);
+    let frameWidth = width;
+    let offsetX = 0;
+    // Desktop layout: centre the frame on the part of the hero visible on
+    // load, so the mark keeps its desktop place relative to the screen.
+    let offsetY = (width / MIN_FRAME_ASPECT - Math.min(height, window.innerHeight)) / 2;
+    if (stacked) {
+      const markPx = Math.min(width / 3, STACKED_MARK_MAX_PX);
+      frameWidth = markPx / MARK_WIDTH_SHARE;
+      const frameHeight = frameWidth / MIN_FRAME_ASPECT;
+      const margin = Math.max(12, width * 0.04);
+      const targetX = width - margin - markPx / 2;
+      const targetY = anchorY.current!;
+      offsetX = ((MARK_NDC.x + 1) / 2) * frameWidth - targetX;
+      offsetY = ((1 - MARK_NDC.y) / 2) * frameHeight - targetY;
+    }
+    camera.aspect = MIN_FRAME_ASPECT;
+    camera.setViewOffset(frameWidth, frameWidth / MIN_FRAME_ASPECT, offsetX, offsetY, width, height);
   });
 
   return null;
 }
 
 function Scene({ reducedMotion }: { reducedMotion: boolean }) {
+  useFrame((state) => {
+    if (reducedMotion) state.invalidate();
+  });
+
   return (
     <>
-      <Terrain reducedMotion={reducedMotion} />
-      <CitationMarkers reducedMotion={reducedMotion} />
-      {!reducedMotion && <Dust reducedMotion={reducedMotion} />}
-      <CameraRig reducedMotion={reducedMotion} />
+      <HeroLighting />
+      <LogoMark reducedMotion={reducedMotion} />
+      {!reducedMotion && <CameraRig />}
+      <ViewportFraming reducedMotion={reducedMotion} />
       <EffectComposer multisampling={0}>
-        <Bloom luminanceThreshold={0.18} luminanceSmoothing={0.6} intensity={1.25} radius={0.6} mipmapBlur />
+        <ScanlinePass reducedMotion={reducedMotion} />
+        <Bloom luminanceThreshold={0.25} luminanceSmoothing={0.6} intensity={0.7} radius={0.5} mipmapBlur />
       </EffectComposer>
     </>
   );
@@ -365,15 +208,17 @@ function Scene({ reducedMotion }: { reducedMotion: boolean }) {
 
 export default function HeroScene() {
   const reducedMotion = usePrefersReducedMotion();
-  // Always-on frameloop for motion (a 'demand' gate froze the clock-driven
-  // animation on scroll-back in an earlier version); reduced motion renders
-  // a single still frame.
+  // Always-on frameloop for the hero: an earlier viewport-based switch to
+  // 'demand' froze its clock-driven animation (nothing calls invalidate()),
+  // so only reduced motion drops to 'demand'.
   return (
     <div className="absolute inset-0" aria-hidden="true">
       <Canvas
-        dpr={[1, 2]}
-        gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
-        camera={{ position: [0.6, 3.1, 4.8], fov: 50, near: 0.1, far: 30 }}
+        // The scanline and bloom passes are full-screen, so their cost
+        // scales with pixel count; DPR stays capped below 2.
+        dpr={[1, 1.75]}
+        gl={{ antialias: false, alpha: true, powerPreference: 'high-performance' }}
+        camera={{ position: CAMERA_BASE_POSITION, fov: CAMERA_FOV, near: 0.1, far: 24 }}
         frameloop={reducedMotion ? 'demand' : 'always'}
         style={{ pointerEvents: 'none' }}
       >
