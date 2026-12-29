@@ -16,7 +16,7 @@ export const SITE_CONFIG = {
 // produced real ones.
 export const LAUNCH = {
   label: 'January 2027',
-  date: 'January 12, 2027',
+  date: 'January 30, 2027',
   pilotSeats: 3,
   pilotWeeks: 4,
 } as const;

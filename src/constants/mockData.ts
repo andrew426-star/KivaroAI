@@ -206,7 +206,7 @@ export const FAQS: FAQ[] = [
   },
   {
     question: 'When does Kivaro AI launch?',
-    answer: 'Kivaro AI launches publicly on January 12, 2027. Before then we are running a pilot program with three firms, and you can join the launch waitlist through the form below.',
+    answer: 'Kivaro AI launches publicly on January 30, 2027. Before then three pilot seats are open to firms that want to go first, and you can join the launch waitlist through the form below.',
   },
   {
     question: 'What does a pilot look like?',
